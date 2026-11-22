@@ -5,7 +5,6 @@ VoiceManager — STT (Whisper + Vosk) y TTS (Piper / Fish Audio) para Minerva.
 
 Expone el singleton `voice_mgr` que utilizan los engines de chat.
 """
-from fishaudio import TTSConfig
 import io
 import json
 import os
@@ -37,6 +36,8 @@ sf = None
 Model = None
 VoskModel = None
 KaldiRecognizer = None
+FishAudioClient = None
+FishTTSConfig = None
 FishSession = None
 TTSRequest = None
 genai = None
@@ -216,7 +217,7 @@ class VoiceManager:
         """Carga audio/modelos fuera del arranque crítico del backend."""
         global np, sd, sf, Model
         global VoskModel, KaldiRecognizer
-        global FishSession, TTSRequest, genai, genai_types
+        global FishAudioClient, FishTTSConfig, FishSession, TTSRequest, genai, genai_types
 
         try:
             import numpy as numpy_module
@@ -234,11 +235,22 @@ class VoiceManager:
                 VoskModel = VoskModelClass
                 KaldiRecognizer = VoskRecognizer
             if FISH_AUDIO_AVAILABLE:
-                from fish_audio_sdk import Session, TTSRequest as FishTTSRequest
-                from fishaudio.types import TTSConfig
+                try:
+                    from fishaudio import FishAudio
+                    from fishaudio.types import TTSConfig
 
-                FishSession = Session
-                TTSRequest = FishTTSRequest
+                    FishAudioClient = FishAudio
+                    FishTTSConfig = TTSConfig
+                except ImportError:
+                    pass
+
+                try:
+                    from fish_audio_sdk import Session, TTSRequest as FishTTSRequest
+
+                    FishSession = Session
+                    TTSRequest = FishTTSRequest
+                except ImportError:
+                    pass
             if GEMINI_TTS_AVAILABLE:
                 from google import genai as google_genai
                 from google.genai import types as google_genai_types
@@ -369,7 +381,12 @@ class VoiceManager:
                 raise RuntimeError("fish-audio-sdk no está instalado")
             if not self.fish_api_key:
                 raise RuntimeError("Se requiere una API Key de Fish Audio")
-            self._fish_client = FishSession(apikey=self.fish_api_key)
+            if FishAudioClient is not None:
+                self._fish_client = FishAudioClient(api_key=self.fish_api_key)
+            elif FishSession is not None:
+                self._fish_client = FishSession(apikey=self.fish_api_key)
+            else:
+                raise RuntimeError("No se pudo inicializar ningún cliente de Fish Audio")
         return self._fish_client
 
     # ── TTS (Gemini) ──────────────────────────────────────────────────────────
@@ -435,7 +452,7 @@ class VoiceManager:
 
         except Exception as exc:
             print(
-                f"ERROR EN TTS WORKER (Gemini TTS): {type(exc).__name__}",
+                f"ERROR EN TTS WORKER (Gemini TTS): {type(exc).__name__}: {exc}",
                 file=sys.stderr,
             )
 
@@ -474,19 +491,35 @@ class VoiceManager:
         try:
             mp3_buffer = io.BytesIO()
 
-            for chunk in client.tts(
-                TTSRequest(
-                    reference_id=self.fish_voice_id,
+            if FishAudioClient is not None and isinstance(client, FishAudioClient):
+                stream = client.tts.stream(
                     text=text,
-                    config=TTSConfig(format="mp3", mp3_bitrate=128, latency="normal")
-                ),
-                backend=self.fish_model,
-            ):
-                if self.tts_stop_event.is_set():
-                    break
-                mp3_buffer.write(chunk)
-                if mp3_buffer.tell() > MAX_CLOUD_AUDIO_BYTES:
-                    raise ValueError("Audio de Fish demasiado grande")
+                    reference_id=self.fish_voice_id,
+                    config=FishTTSConfig(format="mp3", mp3_bitrate=128, latency="normal"),
+                    model=self.fish_model,
+                )
+                for chunk in stream:
+                    if self.tts_stop_event.is_set():
+                        break
+                    mp3_buffer.write(chunk)
+                    if mp3_buffer.tell() > MAX_CLOUD_AUDIO_BYTES:
+                        raise ValueError("Audio de Fish demasiado grande")
+            else:
+                for chunk in client.tts(
+                    TTSRequest(
+                        reference_id=self.fish_voice_id,
+                        text=text,
+                        format="mp3",
+                        mp3_bitrate=128,
+                        latency="normal",
+                    ),
+                    backend=self.fish_model,
+                ):
+                    if self.tts_stop_event.is_set():
+                        break
+                    mp3_buffer.write(chunk)
+                    if mp3_buffer.tell() > MAX_CLOUD_AUDIO_BYTES:
+                        raise ValueError("Audio de Fish demasiado grande")
 
             if self.tts_stop_event.is_set():
                 return
@@ -503,7 +536,7 @@ class VoiceManager:
 
         except Exception as exc:
             print(
-                f"ERROR EN TTS WORKER (Fish Audio): {type(exc).__name__}",
+                f"ERROR EN TTS WORKER (Fish Audio): {type(exc).__name__}: {exc}",
                 file=sys.stderr,
             )
 
@@ -544,7 +577,7 @@ class VoiceManager:
             except Exception as exc:
                 print(
                     "ERROR EN TTS WORKER "
-                    f"({self.tts_provider}): {type(exc).__name__}",
+                    f"({self.tts_provider}): {type(exc).__name__}: {exc}",
                     file=sys.stderr,
                 )
 

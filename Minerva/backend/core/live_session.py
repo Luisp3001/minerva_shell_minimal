@@ -910,17 +910,19 @@ class LiveSession:
             return
 
         try:
-            from fish_audio_sdk import Session, TTSRequest
+            from fishaudio import FishAudio
             from fishaudio.types import TTSConfig
-        except ImportError as exc:
-            print(f"[LiveSession/Fish] Error importando SDK: {exc}", file=sys.stderr)
-            return
-
-        try:
-            fish_client = Session(apikey=self._fish_api_key)
-        except Exception as exc:
-            print(f"[LiveSession/Fish] Error creando cliente: {exc}", file=sys.stderr)
-            return
+            fish_client = FishAudio(api_key=self._fish_api_key)
+            tts_request_cls = None
+        except Exception:
+            try:
+                from fish_audio_sdk import Session, TTSRequest
+                from fishaudio.types import TTSConfig
+                fish_client = Session(apikey=self._fish_api_key)
+                tts_request_cls = TTSRequest
+            except Exception as exc:
+                print(f"[LiveSession/Fish] Error creando cliente: {exc}", file=sys.stderr)
+                return
 
         # Delimitadores de oraciones: signos de puntuación seguidos de espacio/fin o saltos de línea
         sentence_regex = re.compile(r'([.!?]+(?:\s+|\Z)|[\n\r]+)')
@@ -942,7 +944,7 @@ class LiveSession:
                         buffer.clear()
                         words = re.sub(r'\[[\w\s]+\]|[^\w\s]', '', text_to_speak).strip()
                         if words:
-                            self._synthesize_fish_phrase(fish_client, TTSRequest, TTSConfig, text_to_speak, turn_id)
+                            self._synthesize_fish_phrase(fish_client, tts_request_cls, TTSConfig, text_to_speak, turn_id)
                     break
 
                 buffer.append(token)
@@ -959,7 +961,7 @@ class LiveSession:
                         text_to_speak = candidate
                         remaining = joined[last_match.end():]
                         buffer = [remaining] if remaining else []
-                        self._synthesize_fish_phrase(fish_client, TTSRequest, TTSConfig, text_to_speak, turn_id)
+                        self._synthesize_fish_phrase(fish_client, tts_request_cls, TTSConfig, text_to_speak, turn_id)
 
     def _synthesize_fish_phrase(
         self,
@@ -979,14 +981,25 @@ class LiveSession:
         self._is_synthesizing = True
         mp3_buf = io.BytesIO()
         try:
-            for chunk in client.tts(
-                TTSRequest(
-                    reference_id=self._fish_voice_id,
+            if hasattr(client, "tts") and hasattr(client.tts, "stream"):
+                stream = client.tts.stream(
                     text=text,
+                    reference_id=self._fish_voice_id,
                     config=TTSConfig(format="wav", latency="normal"),
-                ),
-                backend=self._fish_model,
-            ):
+                    model=self._fish_model or "s2-pro",
+                )
+            else:
+                stream = client.tts(
+                    TTSRequest(
+                        reference_id=self._fish_voice_id,
+                        text=text,
+                        format="wav",
+                        latency="normal",
+                    ),
+                    backend=self._fish_model,
+                )
+
+            for chunk in stream:
                 if self._stop_event.is_set() or self._current_turn_id != turn_id:
                     return
                 mp3_buf.write(chunk)

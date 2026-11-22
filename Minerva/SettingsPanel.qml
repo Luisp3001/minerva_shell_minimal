@@ -8,6 +8,7 @@ Item {
     property string draftTextModel: ""
     property string draftTtsProvider: "fish"
     property string draftTtsModel: ""
+    property string draftFishVoice: "15e8b140868348538ab2d7d887060e78"
     property string draftGeminiVoice: "Kore"
     property bool   draftLiveMode: false
     signal closeRequested()
@@ -73,6 +74,7 @@ Item {
         draftTextModel = aiWidget.geminiModel
         draftTtsProvider = aiWidget.ttsProvider
         draftGeminiVoice = aiWidget.geminiTtsVoice
+        draftFishVoice = aiWidget.fishVoiceId || "15e8b140868348538ab2d7d887060e78"
         draftLiveMode = aiWidget.liveMode
         if (draftTtsProvider === "fish")
             draftTtsModel = aiWidget.fishModel
@@ -100,14 +102,16 @@ Item {
         if (!aiWidget) return
         var textModel = draftTextModel.trim()
         var ttsModel = draftTtsModel.trim()
+        var fishVoice = draftFishVoice.trim()
         if (textModel) aiWidget.geminiModel = textModel
         aiWidget.personality = draftPersonality
         aiWidget.liveMode = draftLiveMode
         if (draftPersonality === "minerva") {
             aiWidget.ttsProvider = draftTtsProvider
-            if (draftTtsProvider === "fish" && ttsModel)
-                aiWidget.fishModel = ttsModel
-            else if (draftTtsProvider === "gemini" && ttsModel) {
+            if (draftTtsProvider === "fish") {
+                if (ttsModel) aiWidget.fishModel = ttsModel
+                if (fishVoice) aiWidget.fishVoiceId = fishVoice
+            } else if (draftTtsProvider === "gemini" && ttsModel) {
                 aiWidget.geminiTtsModel = ttsModel
                 aiWidget.geminiTtsVoice = draftGeminiVoice.trim() || "Kore"
             }
@@ -741,6 +745,39 @@ Item {
                             label: modelData
                             selected: root.draftTtsModel === modelData
                             onChosen: root.draftTtsModel = value
+                        }
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+                    visible: root.draftPersonality === "minerva" && root.draftTtsProvider === "fish"
+                    Text {
+                        text: "Voice ID de Fish Audio"
+                        font.family: Theme.fontSans
+                        font.pixelSize: 13
+                        font.weight: Font.Bold
+                        color: Theme.textPrimary
+                    }
+                    Rectangle {
+                        width: parent.width
+                        height: 44
+                        radius: 14
+                        color: Qt.rgba(1, 1, 1, 0.055)
+                        border.width: fishVoiceInput.activeFocus ? 1.5 : 1
+                        border.color: fishVoiceInput.activeFocus ? Theme.accent : Qt.rgba(1, 1, 1, 0.08)
+                        Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                        TextInput {
+                            id: fishVoiceInput
+                            anchors { fill: parent; margins: 12 }
+                            text: root.draftFishVoice
+                            onTextEdited: root.draftFishVoice = text
+                            font.family: Theme.fontMono
+                            font.pixelSize: 12
+                            color: Theme.textPrimary
+                            clip: true
                         }
                     }
                 }
