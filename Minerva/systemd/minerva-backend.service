@@ -1,0 +1,16 @@
+[Unit]
+Description=Minerva AI backend daemon (Unix socket)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire-pulse.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u %h/.config/minerva_shell/Minerva/daemon.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical-session.target
