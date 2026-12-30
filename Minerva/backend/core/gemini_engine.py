@@ -24,8 +24,6 @@ from .io import emit
 from .job_manager import CommandJob, job_mgr
 from .voice import (
     VOICE_AVAILABLE,
-    StreamEmotionStripper,
-    strip_emotion_tags,
     voice_mgr,
 )
 
@@ -252,7 +250,6 @@ def do_chat_gemini(
         full_response      = ""
         current_tool_calls = []
         buffer_frase       = ""
-        stripper           = StreamEmotionStripper()
         stream_finished = False
 
         clean_history = []
@@ -359,9 +356,8 @@ def do_chat_gemini(
                         token          = delta["content"]
                         full_response += token
                         buffer_frase  += token
-                        clean_token    = stripper.add(token)
-                        if clean_token:
-                            send({"type": "token", "content": clean_token})
+                        if token:
+                            send({"type": "token", "content": token})
 
                         if (
                             voice_ready
@@ -456,10 +452,6 @@ def do_chat_gemini(
                                 else:
                                     current_tool_calls[idx][k] = v
 
-            rem_token = stripper.flush()
-            if rem_token:
-                send({"type": "token", "content": rem_token})
-
         except _StreamCancelled:
             send({"type": "cancelled"})
             return
@@ -497,7 +489,7 @@ def do_chat_gemini(
                 return
             send({
                 "type": "done",
-                "full_response": strip_emotion_tags(full_response).strip(),
+                "full_response": full_response.strip(),
             })
             return
 
@@ -545,7 +537,7 @@ def do_chat_gemini(
                     voice_mgr.enqueue_tts(clean_frase)
             send({
                 "type": "done",
-                "full_response": strip_emotion_tags(full_response).strip(),
+                "full_response": full_response.strip(),
             })
             return
 

@@ -30,7 +30,7 @@ _LINKED_TOOLS: dict[str, set[str]] = {
 _KEYWORD_HINTS: dict[str, list[str]] = {
     "run_command": ["bash", "terminal", "comando", "shell", "ejecutar", "consola", "cmd", "run_command"],
     "check_job_status": ["estado", "job", "proceso", "segundo plano", "check_job_status"],
-    "spotify_music": ["spotify", "musica", "música", "cancion", "canción", "playlist", "reproducir", "pausar", "volumen"],
+    "spotify_music": ["spotify", "musica", "música", "cancion", "canción", "playlist", "reproducir", "pausar", "volumen", "cola", "queue"],
     "hyprland_control": ["hyprland", "workspace", "ventana", "escritorio", "mover", "cambiar", "window"],
     "capture_screen": ["captura", "pantalla", "screenshot", "screen", "ver pantalla", "monitor"],
     "generate_image": ["imagen", "dibujo", "generar imagen", "dibujar", "foto", "crear imagen", "image"],

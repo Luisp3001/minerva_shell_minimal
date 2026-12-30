@@ -49,7 +49,6 @@ from .io import emit
 import backend.core.voice as _voice_module
 from .voice import (
     MAX_CLOUD_AUDIO_BYTES,
-    StreamEmotionStripper,
     voice_mgr,
 )
 from ..tools import TOOL_DEFINITIONS, dispatch_tool
@@ -411,8 +410,8 @@ class LiveSession:
         # Asegurar system prompt completo de JARVIS
         system_prompt = self._system_prompt.strip()
         if not system_prompt:
-            from ..tools.definitions import get_system_prompt, FISH_AUDIO_EMOTION_PROMPT
-            system_prompt = get_system_prompt("jarvis") + FISH_AUDIO_EMOTION_PROMPT
+            from ..tools.definitions import get_system_prompt
+            system_prompt = get_system_prompt("jarvis")
 
         print(
             f"[LiveSession] System prompt configurado ({len(system_prompt)} caracteres, personalidad JARVIS).",
@@ -532,7 +531,6 @@ class LiveSession:
 
     async def _receive_task(self, session) -> None:
         """Lee la respuesta de Gemini y la distribuye al chat y a Fish Audio."""
-        stripper = StreamEmotionStripper()
         self._current_ai_text = ""
         user_transcription_parts: list[str] = []
         in_turn = False
@@ -620,12 +618,11 @@ class LiveSession:
 
                         self._current_ai_text += token
 
-                        # Texto limpio → UI
-                        clean = stripper.add(token)
-                        if clean:
-                            emit({"type": "token", "content": clean})
+                        # Texto → UI
+                        if token:
+                            emit({"type": "token", "content": token})
 
-                        # Texto con tags → Fish Audio (WS y REST fallback)
+                        # Texto → Fish Audio (WS y REST fallback)
                         if self._fish_async_queue is not None:
                             try:
                                 self._fish_async_queue.put_nowait((token, self._current_turn_id))
@@ -672,10 +669,6 @@ class LiveSession:
                                 self._last_user_prompt = user_text
                                 emit({"type": "live_user_prompt", "text": user_text})
 
-                        remaining = stripper.flush()
-                        if remaining:
-                            emit({"type": "token", "content": remaining})
-
                         full_text = self._current_ai_text
                         self._current_ai_text = ""
                         in_turn = False
@@ -696,14 +689,12 @@ class LiveSession:
                             "full_response": full_text,
                         })
                         print("[LiveSession] Turno completado por Gemini. Esperando fin de reproducción...", file=sys.stderr)
-                        stripper = StreamEmotionStripper()
 
                     # ── Interrupción (barge-in del usuario) ───────────────────────
                     if sc and getattr(sc, "interrupted", False):
                         # Solo procesar interrupción si el micrófono no estaba silenciado por reproducción
                         if not self._should_mute_mic_to_gemini():
                             self.barge_in()
-                            stripper = StreamEmotionStripper()
                             self._current_ai_text = ""
                             user_transcription_parts.clear()
                             in_turn = False

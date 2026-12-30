@@ -304,7 +304,7 @@ El nombre visible del chat también sigue el perfil activo. La selección se gua
 | `launch_app`      | `tools/system.py`      | Busca y abre una app gráfica por nombre o sinónimo               |
 | `hyprland_control`| `tools/system.py`      | Controla workspaces y mueve ventanas en Hyprland vía `hyprctl`   |
 | `generate_image`  | `tools/imagen.py`      | Genera imágenes con Gemini 3.1 Flash Image (1K/2K) en ~/Pictures |
-| `spotify_music`   | `tools/spotify.py`     | Control de Spotify (play, pause, search, queue, volume, etc.)    |
+| `spotify_music`   | `tools/spotify.py`     | Control de Spotify (play, pause, search, queue, get_queue, volume, etc.)    |
 | `capture_screen`  | `tools/screen.py`      | Captura la pantalla con grim → base64 → visión multimodal       |
 | `update_memory`   | `tools/memory_tool.py` | Modifica quirúrgicamente `user_profile.md` o `preferences.md`    |
 | `manage_tasks`    | `tools/tasks.py`       | Gestiona tareas en PostgreSQL (`add`, `complete`, `list`, `edit`, `delete`, `clear_completed`) con protección de recurrencia y confirmación de borrado |

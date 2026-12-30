@@ -105,9 +105,9 @@ class SpotifyManager:
         self._auth_in_progress = False
         self._last_refresh_error = ""
         # Las llamadas de tool de un mismo turno pueden llegar repetidas desde
-        # el modelo. La cola de Spotify no es idempotente, por lo que debemos
-        # recordar qué URI ya se solicitó para cada request de Minerva.
-        self._queue_requests: dict[str, set[str]] = {}
+        # el modelo. Recordamos qué URI y nombre ya se enviaron con éxito por request_id.
+        self._queue_requests: dict[str, dict[str, str]] = {}
+        self._recent_queued: list[tuple[float, str, str]] = []
         self._load_credentials()
         self._load_cached_token()
 
@@ -332,6 +332,29 @@ class SpotifyManager:
                             delay = min(4.0, 2.0 ** attempt)
                         time.sleep(delay)
                         continue
+                # Interpretar respuestas de error conocidas de Spotify
+                try:
+                    parsed_err = json.loads(error_body)
+                    err_obj = parsed_err.get("error", {})
+                    if isinstance(err_obj, dict):
+                        err_msg = err_obj.get("message", "")
+                        err_reason = err_obj.get("reason", "")
+                        if err_reason == "NO_ACTIVE_DEVICE" or "no active device" in err_msg.lower():
+                            return {
+                                "error": (
+                                    "No hay ningún reproductor de Spotify activo. "
+                                    "Abre Spotify en tu ordenador o móvil y reproduce una canción "
+                                    "primero para activar el reproductor."
+                                )
+                            }
+                        if err_reason == "PREMIUM_REQUIRED" or "premium" in err_msg.lower():
+                            return {
+                                "error": "Esta función requiere una cuenta de Spotify Premium activa."
+                            }
+                        if err_msg:
+                            return {"error": f"Error de Spotify: {err_msg}"}
+                except Exception:
+                    pass
                 return {"error": f"Error HTTP {exc.code}: {error_body[:500]}"}
             except (TimeoutError, urllib.error.URLError) as exc:
                 if retry_transient and attempt < 2:
@@ -676,20 +699,58 @@ class SpotifyManager:
         return (
             f"{state}: {name} — {artists}\n"
             f"Album: {album}\n"
-            f"Progreso: {p_min}:{p_sec:02d} / {d_min}:{d_sec:02d}"
+            f"Progreso: {p_min}:{p_sec:02d} / {d_min}:{d_sec:02d}\n"
+            "(Nota: Las canciones agregadas a la cola no interrumpen lo que suena; "
+            "se reproducirán automáticamente después)."
         )
+
+    def get_queue(self) -> str:
+        """Obtiene la cola de reproducción actual de Spotify."""
+        result = self._api_request("GET", "/me/player/queue")
+        if "error" in result:
+            return result["error"]
+        currently_playing = result.get("currently_playing")
+        queue = result.get("queue", [])
+        lines = []
+        if currently_playing and isinstance(currently_playing, dict):
+            name = currently_playing.get("name", "Desconocido")
+            artists = ", ".join(
+                a.get("name", "") for a in currently_playing.get("artists", [])
+            )
+            lines.append(f"Actualmente reproduciendo: {name} — {artists}")
+        else:
+            lines.append("No hay ninguna canción reproduciéndose en este momento.")
+
+        if queue and isinstance(queue, list):
+            lines.append("\nPróximas canciones en la cola:")
+            for i, track in enumerate(queue[:10], 1):
+                t_name = track.get("name", "Sin nombre")
+                t_artists = ", ".join(
+                    a.get("name", "") for a in track.get("artists", [])
+                )
+                lines.append(f"[{i}] {t_name} — {t_artists}")
+        else:
+            lines.append("\nLa cola de reproducción está vacía.")
+        return "\n".join(lines).strip()
 
     def add_to_queue(self, uri: str = None, query: str = None,
                      request_id: str = "") -> str:
+        if not uri and not query:
+            return self.get_queue()
+
+        track_display = ""
+        track_name = ""
+        artist_name = ""
+
         if not uri and query:
             search_result = self._api_request("GET", "/search", params={
-                "q": query, "type": "track", "limit": 10, "market": "US"
+                "q": query, "type": "track", "limit": 10, "market": "from_token"
             })
             if "error" in search_result:
                 return search_result["error"]
             tracks = search_result.get("tracks", {}).get("items", [])
             if not tracks:
-                return f"No se encontro ninguna cancion para '{query}'"
+                return f"No se encontró ninguna canción para '{query}'."
             tracks.sort(key=lambda x: x.get("popularity", 0), reverse=True)
             uri = tracks[0].get("uri", "")
             track_name = tracks[0].get("name", "Sin nombre")
@@ -699,26 +760,52 @@ class SpotifyManager:
             )
             if not uri:
                 return "Spotify devolvió una canción sin URI utilizable."
+            track_display = f"{track_name} — {artist_name}"
 
         if not uri:
             return (
-                "Se necesita un URI o una consulta de busqueda para "
+                "Se necesita un URI o una consulta de búsqueda para "
                 "agregar a la cola."
             )
 
-        if request_id:
-            with self._lock:
-                queued_uris = self._queue_requests.setdefault(request_id, set())
-                if uri in queued_uris:
-                    return (
-                        "La canción ya fue enviada a la cola durante esta "
-                        "misma petición; se omitió la llamada duplicada."
+        if not track_display:
+            if ":track:" in uri:
+                track_id = uri.split(":")[-1]
+                t_info = self._api_request("GET", f"/tracks/{track_id}")
+                if "error" not in t_info and t_info.get("name"):
+                    t_name = t_info.get("name", "")
+                    t_artists = ", ".join(
+                        a.get("name", "") for a in t_info.get("artists", [])
                     )
-                queued_uris.add(uri)
-                # Evitar crecimiento sin límite si el proceso permanece abierto.
-                while len(self._queue_requests) > 256:
-                    oldest_request = next(iter(self._queue_requests))
-                    del self._queue_requests[oldest_request]
+                    track_display = f"{t_name} — {t_artists}"
+            if not track_display:
+                track_display = uri
+
+        # Verificación idempotente de llamadas duplicadas para la misma petición o ventana reciente
+        now = time.time()
+        with self._lock:
+            self._recent_queued = [
+                item for item in self._recent_queued if now - item[0] < 60.0
+            ]
+            # 1. Comprobar si ya fue enviada en este mismo request_id
+            if request_id and request_id in self._queue_requests:
+                if uri in self._queue_requests[request_id]:
+                    saved_display = self._queue_requests[request_id][uri]
+                    return (
+                        f"ÉXITO CONFIRMADO: La canción '{saved_display}' ya fue agregada "
+                        "y confirmada en la cola de Spotify para esta petición. "
+                        "La acción está completada al 100%. NO vuelvas a llamar a ninguna herramienta; "
+                        "responde directamente al usuario confirmando que la canción ya está en la cola."
+                    )
+            # 2. Comprobar ventana reciente (últimos 15 segundos para el mismo URI)
+            for t_time, t_uri, t_disp in self._recent_queued:
+                if t_uri == uri and now - t_time < 15.0:
+                    return (
+                        f"ÉXITO CONFIRMADO: La canción '{t_disp}' ya fue agregada "
+                        "y confirmada en la cola de Spotify hace unos segundos. "
+                        "La acción está completada al 100%. NO repitas la llamada. "
+                        "Responde directamente al usuario confirmando que la canción ya está en la cola."
+                    )
 
         result = self._api_request(
             "POST",
@@ -731,15 +818,22 @@ class SpotifyManager:
         )
         if "error" in result:
             return result["error"]
-        if query:
-            return (
-                "Cancion agregada a la cola: "
-                f"{track_name} — {artist_name} (uri={uri}). "
-                "Accion exitosa; no repitas la llamada."
-            )
+
+        # Registrar únicamente tras confirmación exitosa de la API
+        with self._lock:
+            self._recent_queued.append((now, uri, track_display))
+            if request_id:
+                req_dict = self._queue_requests.setdefault(request_id, {})
+                req_dict[uri] = track_display
+                while len(self._queue_requests) > 256:
+                    oldest_request = next(iter(self._queue_requests))
+                    del self._queue_requests[oldest_request]
+
         return (
-            f"Cancion con uri={uri} agregada a la cola. "
-            "Accion exitosa; no repitas la llamada."
+            f"ÉXITO CONFIRMADO: Canción '{track_display}' agregada a la cola de Spotify con éxito. "
+            "Se reproducirá automáticamente al finalizar la canción actual. "
+            "Operación finalizada al 100%. NO vuelvas a llamar a esta herramienta ni intentes verificarla. "
+            f"Informa brevemente al usuario en texto plano que '{track_display}' fue agregada a la cola."
         )
 
 
@@ -791,20 +885,25 @@ def tool_spotify_music(action: str, query: str = "", uri: str = "",
         res = spotify_mgr.set_volume(volume)
     elif action == "current":
         res = spotify_mgr.current_playing()
-    elif action == "queue":
-        res = spotify_mgr.add_to_queue(
-            uri=uri or None,
-            query=query or None,
-            request_id=request_id,
-        )
+    elif action in ("queue", "add_to_queue"):
+        if not uri and not query:
+            res = spotify_mgr.get_queue()
+        else:
+            res = spotify_mgr.add_to_queue(
+                uri=uri or None,
+                query=query or None,
+                request_id=request_id,
+            )
+    elif action in ("get_queue", "queue_list", "view_queue"):
+        res = spotify_mgr.get_queue()
     else:
         res = (
             f"Accion desconocida: '{action}'. Acciones validas: search, play, "
-            "pause, resume, next, previous, volume, current, queue."
+            "pause, resume, next, previous, volume, current, queue, get_queue."
         )
 
     return (
         res
-        + "\n\nIMPORTANTE: Responde brevemente confirmando lo realizado "
-        "o informando del error."
+        + "\n\nIMPORTANTE: Responde brevemente al usuario confirmando lo realizado "
+        "o informando del error. No llames a más herramientas innecesariamente."
     )

@@ -48,7 +48,7 @@ from backend.core.tasks_db import (
 )
 from backend.core.live_session import live_session
 from backend.core.voice import VOICE_AVAILABLE, voice_mgr
-from backend.tools import FISH_AUDIO_EMOTION_PROMPT, get_system_prompt
+from backend.tools import get_system_prompt
 
 
 MAX_IPC_LINE = 2 * 1024 * 1024
@@ -235,8 +235,6 @@ def _prepare_context(context: ChatContext) -> bool:
     system_prompt = get_system_prompt(
         context.settings.get("personality", "minerva")
     ).replace("{fecha_actual}", now_text)
-    if context.settings.get("tts_provider", "piper") == "fish":
-        system_prompt += FISH_AUDIO_EMOTION_PROMPT
 
     memories = get_memory_context()
     if memories:
@@ -839,7 +837,6 @@ def _build_live_system_prompt(settings: dict) -> str:
     """Construye el system prompt de JARVIS inyectando memoria y tareas pendientes."""
     now_text = datetime.datetime.now().strftime("%A, %d de %B de %Y, %H:%M")
     system_prompt = get_system_prompt("jarvis").replace("{fecha_actual}", now_text)
-    system_prompt += FISH_AUDIO_EMOTION_PROMPT  # JARVIS siempre usa Fish Audio
 
     memories = get_memory_context()
     if memories:

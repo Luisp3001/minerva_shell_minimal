@@ -70,15 +70,16 @@ SYSTEM_PROMPT_BASE = f"""## Reglas CRÍTICAS de comunicación
   - Usa "list_windows" si no sabes exactamente el nombre de la ventana antes de moverla.
 - **Spotify** (spotify_music): Controla Spotify del usuario. Acciones disponibles:
   - "search": Buscar canciones, artistas, albums o playlists. Requiere "query".
-  - "play": Reproducir. Puedes pasar un "uri" de Spotify o un "query" para buscar y reproducir directamente.
+  - "play": Reproducir inmediatamente. Puedes pasar un "uri" de Spotify o un "query" para buscar y reproducir directamente.
   - "pause": Pausar la reproduccion actual.
   - "resume": Reanudar la reproduccion.
   - "next": Saltar a la siguiente cancion.
   - "previous": Volver a la cancion anterior.
   - "volume": Cambiar volumen. Requiere "volume" (0-100).
   - "current": Ver que se esta reproduciendo ahora.
-  - "queue": Agregar una cancion a la cola. Usa "uri" o "query".
-  - Si el usuario pide musica de un artista o cancion especifica, usa "play" con query directamente.
+  - "queue": Agregar una cancion a la cola de reproduccion (usa "query" o "uri") o consultar la cola si se invoca sin parametros. REGLA CRÍTICA: La acción 'queue' programa la canción para sonar después de la actual (no interrumpe la música en curso). En cuanto la herramienta te confirme el éxito, la canción ya está en la cola: NUNCA repitas la llamada, NUNCA uses 'current' para verificarla, NUNCA inspecciones archivos de código ni busques en la web. Responde directamente al usuario de forma breve confirmando que la canción fue agregada a la cola.
+  - "get_queue": Ver la lista de canciones en espera en la cola de reproduccion y la cancion actual.
+  - Si el usuario pide escuchar musica inmediatamente de un artista o cancion especifica, usa "play". Si pide agregarla a la cola o ponerla para despues, usa "queue".
   - Requiere Spotify Premium para controles de reproduccion.
 - **Gestión de Tareas** (manage_tasks): Tienes acceso a una base de datos de tareas pendientes del usuario (PostgreSQL). ES TU UNICA FUENTE DE VERDAD para todo lo relacionado con tareas, pendientes y fechas de cobro o vencimiento.
   - "add": Agregar una tarea. Requiere "description" y opcionalmente "due_date" (formato YYYY-MM-DD HH:MM:SS). Para tareas que se repiten, usa "recurrence" ('daily', 'weekly', 'monthly', 'yearly'), "recurrence_day" (ej: 11 para "el día 11 de cada mes") y "recurrence_month" (1-12, para fijar un mes específico en tareas 'yearly').
@@ -146,42 +147,6 @@ CORE_TOOL_NAMES = {
     "update_memory",
     "web_search",
 }
-# ─────────────────────────────────────────────────────────────────────────────
-# Emotion tags para Fish Audio TTS
-# Se inyecta al system prompt solo cuando ttsProvider == "fish"
-# ─────────────────────────────────────────────────────────────────────────────
-FISH_AUDIO_EMOTION_PROMPT = """
-## Expresión emocional con voz (Fish Audio)
-Estás usando un motor de síntesis de voz que soporta emotion tags. Úsalos para dar vida a tus respuestas — la IA que te escucha suena muchísimo más natural cuando expresas emociones adecuadas.
-
-Cómo usar los emotion tags:
-- Pon el tag al INICIO de la oración o fragmento en el que aplica.
-- Solo usa UN tag por fragmento. Si la emoción cambia en mitad de la respuesta, inicia un nuevo fragmento con su tag.
-- Los tags NO se muestran al usuario en el chat, solo guían la entonación del sintetizador de voz.
-- Usa SIEMPRE el tag que mejor refleje el tono natural de ese fragmento.
-
-Tags disponibles (usa solo estos, en minúsculas y con corchetes):
-- [happy]       — buenas noticias, tono positivo, alegre o cálido.
-- [sad]         — algo salió mal, condolencias, tristeza o desánimo.
-- [angry]       — tono firme, molesto, enfadado o de advertencia.
-- [excited]     — entusiasmo, emoción, celebraciones o energía alta.
-- [calm]        — tono tranquilo, sereno, pausado o pacífico.
-- [nervous]     — duda, incertidumbre, vacilación o inquietud ligera.
-- [confident]   — seguridad, determinación, firmeza o convicción.
-- [surprised]   — asombro, sorpresa o extrañeza ante algo inesperado.
-- [disgusted]   — desagrado, repulsión o rechazo.
-
-Ejemplos correctos:
-[happy] Tu carpeta fue creada exitosamente.
-[excited] Encontré exactamente lo que buscabas.
-[sad] Parece que el proceso falló. Revisemos juntos.
-[surprised] No esperaba encontrar esto aquí.
-[confident] No te preocupes, resolveremos esto rápidamente.
-
-REGLA: toda respuesta debe comenzar con al menos un emotion tag. Si una respuesta tiene varias oraciones con tonos distintos, usa un tag por fragmento.
-"""
-
-
 TOOL_DEFINITIONS = [
     {
         "type": "function",
@@ -608,14 +573,21 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "spotify_music",
-            "description": "Controla Spotify: buscar musica, reproducir, pausar, saltar cancion, volumen, ver que suena. Requiere Spotify Premium para reproduccion. La accion 'queue' tiene efecto persistente: invocala una sola vez por cada canción solicitada y, cuando recibas confirmación, responde al usuario sin volver a llamarla.",
+            "description": (
+                "Controla Spotify: buscar música, reproducir, pausar, saltar canción, "
+                "volumen, ver qué suena o consultar/agregar a la cola. Requiere Spotify Premium "
+                "para reproducción. La acción 'queue' agrega una canción a la cola para reproducirse "
+                "después de la actual. Una vez recibas confirmación de éxito de la herramienta, la canción "
+                "ya está garantizada en la cola: responde directamente al usuario en texto plano sin "
+                "volver a llamarla, sin verificarla y sin usar otras herramientas."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "description": "La accion a realizar: 'search', 'play', 'pause', 'resume', 'next', 'previous', 'volume', 'current', 'queue'",
-                        "enum": ["search", "play", "pause", "resume", "next", "previous", "volume", "current", "queue"]
+                        "description": "La accion a realizar: 'search', 'play', 'pause', 'resume', 'next', 'previous', 'volume', 'current', 'queue', 'get_queue'",
+                        "enum": ["search", "play", "pause", "resume", "next", "previous", "volume", "current", "queue", "get_queue"]
                     },
                     "query": {
                         "type": "string",
